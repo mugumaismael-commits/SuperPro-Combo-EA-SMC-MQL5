@@ -1,0 +1,131 @@
+//+------------------------------------------------------------------+
+//| SuperPro Combo EA - FULL AUTO VERSION                           |
+//| 2026, Fabryce Kitoko                                            |
+//+------------------------------------------------------------------+
+#property strict
+
+#include <Trade/Trade.mqh>
+CTrade trade;
+
+//================ INPUTS =================
+input int EMA_Fast=34;
+input int EMA_Slow=200;
+input int ATR_Period=14;
+input int RSI_Period=14;
+input int MicroDepth=3;
+input double RiskPerTrade=1.0;
+input double RiskReward=2.0;
+input int SessionStart=8;
+input int SessionEnd=17;
+input double Max_Spread=30;
+input ENUM_TIMEFRAMES HTF=PERIOD_H1;
+
+//================ GLOBAL =================
+datetime lastTradeTime=0;
+
+//+------------------------------------------------------------------+
+void OnTick()
+{
+   if(Bars(_Symbol,_Period)<EMA_Slow+50) return;
+
+   int i=1; // dernière bougie fermée
+
+   //================ TREND =================
+   double emaFast = iMA(_Symbol,_Period,EMA_Fast,0,MODE_EMA,PRICE_CLOSE,i);
+   double emaSlow = iMA(_Symbol,_Period,EMA_Slow,0,MODE_EMA,PRICE_CLOSE,i);
+
+   bool trendUp   = emaFast>emaSlow;
+   bool trendDown = emaFast<emaSlow;
+
+   //================ RSI =================
+   double rsi=iRSI(_Symbol,_Period,RSI_Period,PRICE_CLOSE,i);
+
+   bool momentumBuy  = rsi>55;
+   bool momentumSell = rsi<45;
+
+   //================ MICROSTRUCTURE =================
+   double highest=iHigh(_Symbol,_Period,
+       iHighest(_Symbol,_Period,MODE_HIGH,MicroDepth,i));
+   double lowest=iLow(_Symbol,_Period,
+       iLowest(_Symbol,_Period,MODE_LOW,MicroDepth,i));
+
+   double closePrice=iClose(_Symbol,_Period,i);
+
+   bool bosUp   = closePrice>highest;
+   bool bosDown = closePrice<lowest;
+
+   //================ SESSION =================
+   datetime time=iTime(_Symbol,_Period,i);
+   int hour=TimeHour(time);
+
+   bool sessionOk=(hour>=SessionStart && hour<=SessionEnd);
+
+   //================ SPREAD =================
+   double spread=(SymbolInfoInteger(_Symbol,SYMBOL_SPREAD));
+   bool spreadOk=(spread<=Max_Spread);
+
+   //================ ATR =================
+   double atr=iATR(_Symbol,_Period,ATR_Period,i);
+
+   //================ CONDITIONS =================
+   bool buySignal  = trendUp && bosUp && momentumBuy && sessionOk && spreadOk;
+   bool sellSignal = trendDown && bosDown && momentumSell && sessionOk && spreadOk;
+
+   //================ FILTRE ANTI-SPAM =================
+   if(TimeCurrent()==lastTradeTime) return;
+
+   //================ EXECUTION =================
+   if(buySignal && PositionsTotal()==0)
+   {
+      OpenTrade(ORDER_TYPE_BUY,atr);
+      lastTradeTime=TimeCurrent();
+   }
+
+   if(sellSignal && PositionsTotal()==0)
+   {
+      OpenTrade(ORDER_TYPE_SELL,atr);
+      lastTradeTime=TimeCurrent();
+   }
+}
+
+//+------------------------------------------------------------------+
+// OUVERTURE TRADE
+void OpenTrade(int type,double atr)
+{
+   double lot=RiskLot(RiskPerTrade,atr);
+
+   double price,sl,tp;
+
+   if(type==ORDER_TYPE_BUY)
+   {
+      price=SymbolInfoDouble(_Symbol,SYMBOL_ASK);
+      sl=price-atr;
+      tp=price+atr*RiskReward;
+
+      trade.Buy(lot,_Symbol,price,sl,tp);
+   }
+   else
+   {
+      price=SymbolInfoDouble(_Symbol,SYMBOL_BID);
+      sl=price+atr;
+      tp=price-atr*RiskReward;
+
+      trade.Sell(lot,_Symbol,price,sl,tp);
+   }
+}
+
+//+------------------------------------------------------------------+
+// CALCUL LOT
+double RiskLot(double riskPercent,double atr)
+{
+   double balance=AccountInfoDouble(ACCOUNT_BALANCE);
+   double riskAmount=balance*riskPercent/100;
+
+   double lot=riskAmount/(atr*_Point*10);
+   lot=NormalizeDouble(lot,2);
+
+   if(lot<0.01) lot=0.01;
+
+   return lot;
+}
+//+------------------------------------------------------------------+
